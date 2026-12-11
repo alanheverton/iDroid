@@ -89,7 +89,7 @@ final class Gpu {
                 cmd.add(host.getPath());
                 cmd.addAll(driver(c, turnip));
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
-                if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
+                if (!flags.isEmpty()) cmd.addAll(flags);
                 // The pictures are the guest's panel (--mode): the app lays the panel out by
                 // them, and the identity says what the guest was told to draw. A watch's stay the
                 // iPhone's, as its case is sized from the watch's own (PanelView, WatchCase).
@@ -195,7 +195,11 @@ final class Gpu {
     private static List<String> driver(Context c, boolean turnip) {
         List<String> o = new ArrayList<>();
         if (!turnip) return o;
-        Collections.addAll(o, "--env", "TU_DEBUG=noubwc", "--driver", c.getApplicationInfo().nativeLibraryDir);
+        // Galaxy S23 (One UI / Adreno 740): keep UBWC compression enabled with TP_UBWC_FLAG_HINT
+        // matching Samsung's system driver (docs/gpu/adreno-740-turnip.md: 70-101 FPS, lower bandwidth).
+        // Override in files/gpu-host.args (--env TU_DEBUG=noubwc) if needed.
+        Collections.addAll(o, "--env", "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1",
+                "--driver", c.getApplicationInfo().nativeLibraryDir);
         return o;
     }
 
@@ -314,10 +318,7 @@ final class Gpu {
     /** What scripts/boot-gpu.sh gives ikernel, and why, is said there. */
     private static List<String> options(Context c, File home) {
         List<String> o = new ArrayList<>();
-        Collections.addAll(o, "--gpu", SOCKET);
-        File cameraProvider = new File(home, "root/System/Library/MediaCapture/ISP.mediacapture");
-        if (!cameraProvider.isFile())
-            Collections.addAll(o, "--gpu-not", "cameracaptured");
+        Collections.addAll(o, "--gpu", SOCKET, "--gpu-not", "cameracaptured");
         Collections.addAll(o, "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
                 "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
                 "--guest-env", "RB_DISABLE_GPU=1",

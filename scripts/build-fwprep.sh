@@ -13,11 +13,11 @@ mkdir -p build/android build/host
 # lzfse's headers warn under clang; the warnings are not ours.
 quiet() { grep -v -e "__packed" -e "cdefs.h" -e "^# github.com/blacktop/lzfse-cgo" || true; }
 if [ "${1:-android}" = android ]; then
-  SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
-  NDK="${ANDROID_NDK:-$SDK/ndk/29.0.14206865}"
+  SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+  NDK="${ANDROID_NDK:-$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1)}"
   CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/bin/aarch64-linux-android29-clang"
   rm -f build/android/fwprep
-  (cd tools/fwprep && CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC" go build -trimpath -ldflags="-s -w" \
+  (cd tools/fwprep && CGO_ENABLED=1 CGO_CFLAGS="-O3 -march=armv8.5-a+crypto+crc+lse+fp16+dotprod -mtune=cortex-x3" GOOS=android GOARCH=arm64 CC="$CC" go build -trimpath -ldflags="-s -w" \
     -o "$ROOT/build/android/fwprep" . 2>&1 | quiet)
   [ -f build/android/fwprep ] || { echo "build-fwprep.sh: the Android build failed" >&2; exit 1; }
 fi

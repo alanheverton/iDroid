@@ -42,8 +42,8 @@ final class Setup {
     static long storageNeededLocal(Context c) {
         return storageNeededWhole(c) - FirmwareDownload.total(c);
     }
-    /** Less memory than an 8 GB device reports (part of it is the kernel's and the GPU's). */
-    static final long MEMORY_RECOMMENDED = 7L << 30;
+    /** Galaxy S23 (8 GB physical RAM) reports ~6.91 GiB usable to Android. */
+    static final long MEMORY_RECOMMENDED = 6700L << 20;
     /** The processor's features ikernel needs (README): LSE atomics. */
     private static final String[] CPU_REQUIRED = {"atomics"};
     /** Those it can do without: rewritten in the shared cache, the rest done in software. */

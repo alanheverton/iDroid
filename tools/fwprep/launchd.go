@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v8\n"
+const launchdPruneVersion = "p1-2-v8-s23-v05-slim\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -235,8 +235,8 @@ var launchdDisabledLabels = []string{
 	"com.apple.photoanalysisd",
 
 	// Widgets / Spotlight / Accessibility / Background indexers.
+	"com.apple.chronod",
 	"com.apple.searchd",
-	"com.apple.AccessibilityUIServer",
 	"com.apple.accessibility.axassetsd",
 	"com.apple.corespotlightservice",
 	"com.apple.spotlight.IndexAgent",
@@ -245,6 +245,12 @@ var launchdDisabledLabels = []string{
 	"com.apple.contacts.postersyncd",
 	"com.apple.contacts.donation-agent",
 	"com.apple.assetsd.nebulad",
+
+	// S23 extra bloat / unused daemons.
+	"com.apple.ftp-proxy-embedded",
+	"com.apple.PerfPowerServicesExtended",
+	"com.apple.exposurenotificationd",
+	"com.apple.mobilerepaird",
 }
 
 // Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them
@@ -282,9 +288,9 @@ var launchdReenabledLabels = []string{
 	"com.apple.nanoregistrylaunchd",
 	"com.apple.dasd",
 	"com.apple.assistantd",
-	"com.apple.chronod",
 	"com.apple.locationd",
 	"com.apple.mobile.lockdown",
+	"com.apple.AccessibilityUIServer",
 }
 
 // Poster (wallpaper) AppExtensions removed from launchd.plist's AppExtensions table. None:
@@ -293,22 +299,20 @@ var launchdReenabledLabels = []string{
 // Home Screen has no wallpaper (and a folder's backdrop, drawn from it, is blank). Keeping them
 // costs some boot time where PosterBoard starts them. The auto-removable proxy apps stay aside
 // (data.go).
-var launchdDisabledAppExtensions = []string{}
-
-// Daemons that keep their eager RunAtLoad through the prune. A client that asks for a Mach
-// service launchd only starts on demand gets an answer only if launchd can start it then;
-// the ones here are asked for before anything else is running that could.
-//
-//	com.apple.chronod: CHSIntentReference, which every Control widget builds while SpringBoard
-//	asks for its first entry (WidgetKit/ControlAction.swift:58). With chronod on demand, the
-//	initializer returns nil with no error to carry - "Can't create CHSIntentReference from
-//	StartTimerControlIntent: nilError" - and the widget traps at the same pc as the others:
-//	CalculatorWidget, BarcodeScannerWidgetExtension, WorldClockWidget and
-//	LauncherControlExtension, three rounds of four, and the Home Screen never gets an entry
-//	(issue #342, a Xiaomi 15 and a Galaxy S23 Ultra with the same twelve traps).
-var launchdEagerLabels = map[string]bool{
-	"com.apple.chronod": true,
+var launchdDisabledAppExtensions = []string{
+	"/System/Library/ExtensionKit/Extensions/AmbientPhotoFramePosterProvider.appex",
+	"/System/Library/ExtensionKit/Extensions/AvatarPosterExtension.appex",
+	"/System/Library/ExtensionKit/Extensions/ClockPosterExtension.appex",
+	"/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex",
+	"/System/Library/ExtensionKit/Extensions/DynamicBackgroundPosterExtension.appex",
+	"/System/Library/ExtensionKit/Extensions/GradientBackgroundPosterExtension.appex",
+	"/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex",
+	"/System/Library/Frameworks/ContactsUI.framework/PlugIns/MonogramPosterExtension.appex",
+	"/System/Library/PrivateFrameworks/AmbientUI.framework/PlugIns/InfographPoster.appex",
+	"/System/Library/PrivateFrameworks/ClockPoster.framework/PlugIns/ClockPosterExtension.appex",
 }
+
+var launchdEagerLabels = map[string]bool{}
 
 // Core system daemons whose launchd.plist definitions stay completely untouched (eager
 // RunAtLoad/KeepAlive/LaunchEvents preserved). Includes hardware-adjacent daemons whose
