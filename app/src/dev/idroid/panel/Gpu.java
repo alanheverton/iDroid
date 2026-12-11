@@ -195,11 +195,9 @@ final class Gpu {
     private static List<String> driver(Context c, boolean turnip) {
         List<String> o = new ArrayList<>();
         if (!turnip) return o;
-        // Galaxy S23 (One UI / Adreno 740): keep UBWC compression enabled with TP_UBWC_FLAG_HINT
-        // matching Samsung's system driver (docs/gpu/adreno-740-turnip.md: 70-101 FPS, lower bandwidth).
-        // Override in files/gpu-host.args (--env TU_DEBUG=noubwc) if needed.
-        Collections.addAll(o, "--env", "FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1",
-                "--driver", c.getApplicationInfo().nativeLibraryDir);
+        // Galaxy S23 (One UI 9 / Adreno 740): keep Turnip buffers uncompressed (TU_DEBUG=noubwc)
+        // to avoid UBWC compositing flicker during screen transitions (App Library, Safari tabs).
+        Collections.addAll(o, "--env", "TU_DEBUG=noubwc", "--driver", c.getApplicationInfo().nativeLibraryDir);
         return o;
     }
 
