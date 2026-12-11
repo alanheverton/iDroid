@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v8-s23-v05-slim\n"
+const launchdPruneVersion = "p1-2-v9-s23-v05-slim\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -208,9 +208,8 @@ var launchdDisabledLabels = []string{
 	"com.apple.DeviceConfigurationAgent",
 	"com.apple.appmanagedfeaturesd",
 
-	// Continuity / AirDrop / CarPlay / External Accessories / OTA Assets / Telemetry / Indexers.
+	// Continuity / CarPlay / External Accessories / OTA Assets / Telemetry / Indexers.
 	"com.apple.rapportd",
-	"com.apple.sharingd",
 	"com.apple.cloudpaird",
 	"com.apple.coreservices.useractivityd",
 	"com.apple.carkitd",
@@ -291,6 +290,7 @@ var launchdReenabledLabels = []string{
 	"com.apple.locationd",
 	"com.apple.mobile.lockdown",
 	"com.apple.AccessibilityUIServer",
+	"com.apple.sharingd",
 }
 
 // Poster (wallpaper) AppExtensions removed from launchd.plist's AppExtensions table. None:
