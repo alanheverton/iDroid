@@ -39,8 +39,12 @@ build_lib() {
     # succeeds, the library installs, and the runtime then refuses a device the patch took.
     gpu_check_m2v
     (cd "$RVG" &&
+        CARGO_PROFILE_RELEASE_LTO=thin \
+        CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+v8.5a,+lse,+fp16,+dotprod" \
         cargo rustc --release --target $T -p reims-vgpu-c --lib --crate-type cdylib \
             --no-default-features --features vulkan -- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
+        CARGO_PROFILE_RELEASE_LTO=thin \
+        CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+v8.5a,+lse,+fp16,+dotprod" \
         cargo build --release --target $T -p reims-vgpu-c -p reims-vgpu-vulkan \
             --no-default-features --features reims-vgpu-c/vulkan --bin reims-vgpu-compile)
     mkdir -p "$DIST/lib" "$DIST/bin" "$DIST/include"
@@ -141,7 +145,9 @@ build_host() {
     mkdir -p "$H/bin" "$H/lib"
     cp "$DIST/lib/libreims_vgpu.so" "$H/lib/"
     cp "$DIST/bin/reims-vgpu-compile" "$H/bin/"
-    "$CXX_aarch64_linux_android" -std=c++17 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter \
+    "$CXX_aarch64_linux_android" -std=c++17 -O3 -flto=thin \
+        -march=armv8.5-a+crypto+crc+lse+fp16+dotprod -mtune=cortex-x3 \
+        -Wall -Wextra -Werror -Wno-unused-parameter \
         -I "$DIST/include" -I "$RVG/crates/reims-vgpu-graphics/include" -I "$RVG/guest/kext/src" \
         -I "$REPO/kernel" "$REPO/gpu/host/gpu-host.cpp" -o "$H/bin/gpu-host" \
         -L "$DIST/lib" -lreims_vgpu -lmediandk -lnativewindow -landroid -static-libstdc++ \
