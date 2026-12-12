@@ -31,6 +31,7 @@
 #include "hostlink.h"
 #include "iokit.h"
 #include "torch.h"
+#include "cpu_topo.h"
 #include "darwin.h"
 #include "loader.h"
 #include "log.h"
@@ -219,7 +220,7 @@ Sys do_open(int64_t dirfd, uint64_t p, int dflags, int mode) {
   char host_path[path::kMax];
   bool follow = !(dflags & (d::O_NOFOLLOW_ | d::O_SYMLINK_));
   if (int e = at_path(dirfd, p, follow, host_path)) return Sys::fail(e);
-  int lflags = d::open_flags_to_linux(dflags);
+  int lflags = d::open_flags_to_linux(dflags, host_path);
   if (((lflags & O_ACCMODE) != O_RDONLY || (lflags & (O_CREAT | O_TRUNC | O_APPEND))) &&
       d::is_macos_sealed_host_path(host_path)) {
     return Sys::fail(d::EROFS_);
@@ -1210,7 +1211,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       int fd = static_cast<int>(a[0]);
       if (fd == kLogFd) return Sys::fail(d::EBADF_);
       if (fd >= 0) {
-        kevent::fd_closed(fd);
+        if (int err = kevent::fd_closed(fd)) return Sys::fail(err);
         net_fd_closed(fd);
       }
       int lo = fd >= 0 ? net_lo_closing(fd) : -1;
@@ -1251,7 +1252,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       int from = static_cast<int>(a[0]), to = static_cast<int>(a[1]), lo = -1;
       if (to == kLogFd) return Sys::fail(d::EBADF_);
       if (from != to && to >= 0 && fcntl(from, F_GETFD) >= 0) {
-        kevent::fd_closed(to);
+        if (int err = kevent::fd_closed(to)) return Sys::fail(err);
         net_fd_closed(to);
         lo = net_lo_closing(to);
       }
@@ -1265,7 +1266,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if (from == to) return Sys::fail(d::EINVAL_);
       if (to == kLogFd) return Sys::fail(d::EBADF_);
       if (to >= 0 && fcntl(from, F_GETFD) >= 0) {
-        kevent::fd_closed(to);
+        if (int err = kevent::fd_closed(to)) return Sys::fail(err);
         net_fd_closed(to);
         lo = net_lo_closing(to);
       }
@@ -1852,7 +1853,19 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     case B_bsdthread_terminate: return threads::bsdthread_terminate(c, a);
     case B_workq_open: return Sys::ok();
     case B_workq_kernreturn: return threads::workq_kernreturn(c, a);
-    case B_bsdthread_ctl: return Sys::ok();
+    case B_bsdthread_ctl: {
+      uint32_t cmd = static_cast<uint32_t>(a[0]);
+      uint32_t qos = 0;
+      // BSDTHREAD_CTL_SET_SELF (0x100) and WORKQ_SET_SELF_QOS_FLAG (0x1) per
+      // XNU bsd/pthread/pthread_shims.h and libpthread/src/qos.c.
+      if (cmd == 0x100 && (a[3] & 0x1)) {
+        qos = cpu_topo::qos_from_pthread_priority(a[1]);
+      }
+      // The obsolete BSDTHREAD_CTL_SET_QOS (0x10) is not honored: no current guest
+      // issues it, and dereferencing its pointer could fault the guest process.
+      if (qos) cpu_topo::apply_qos(qos);
+      return Sys::ok();
+    }
     case B___semwait_signal: case B___semwait_signal_nocancel: {
       // (cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec): nanosleep and the
       // legacy condition variables.
