@@ -38,7 +38,7 @@ Signed-off-by: Sasavn <51678283+Sasavn@users.noreply.github.com>
  7 files changed, 219 insertions(+), 43 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/coherence.rs b/crates/metal2vulkan-runtime/src/coherence.rs
-index 27f1eb5435017967746fda498fa3e6ad3c2b9e4b..fec7b52ea701bc6a80797915c62b423436656aec 100644
+index 2f57971be128abdc5f99349d31c0e4c28f344868..9efc676b1962b65e8e845609c8571a57367e143e 100644
 --- a/crates/metal2vulkan-runtime/src/coherence.rs
 +++ b/crates/metal2vulkan-runtime/src/coherence.rs
 @@ -32,12 +32,21 @@
@@ -65,7 +65,7 @@ index 27f1eb5435017967746fda498fa3e6ad3c2b9e4b..fec7b52ea701bc6a80797915c62b4234
  //! Ranges are of the pool's Shared allocations, the runtime's own, and any non-coherent
  //! host-pointer imports (`Own::Import { vk_mapped: true }`), which the runtime maps whole,
  //! widened to whole multiples of the device's `nonCoherentAtomSize`: within a block, since a pool
-@@ -167,6 +176,16 @@ impl Writes {
+@@ -170,6 +179,16 @@ impl Writes {
      }
  }
  
@@ -82,7 +82,7 @@ index 27f1eb5435017967746fda498fa3e6ad3c2b9e4b..fec7b52ea701bc6a80797915c62b4234
  /// What a command buffer holds of Shared memory, only where the device's Shared type is not
  /// host-coherent ([`Coherence::recording`]): a device whose type is holds none, and its command
  /// buffers name no range.
-@@ -175,6 +194,10 @@ pub(crate) struct Recorded {
+@@ -178,6 +197,10 @@ pub(crate) struct Recorded {
      pub(crate) atom: u64,
      /// What its commands may write, as they name it.
      pub(crate) writes: Writes,
@@ -93,7 +93,7 @@ index 27f1eb5435017967746fda498fa3e6ad3c2b9e4b..fec7b52ea701bc6a80797915c62b4234
      /// What its commands reach, as its commit found it: each submission that carries a segment of
      /// it flushes it all first, and its retirement settles what they may write. `None` before its
      /// commit and where it reaches none.
-@@ -186,6 +209,19 @@ impl Recorded {
+@@ -189,6 +212,19 @@ impl Recorded {
      pub(crate) fn wrote(&mut self, range: Option<Range>) {
          self.writes.add(range);
      }
@@ -113,7 +113,7 @@ index 27f1eb5435017967746fda498fa3e6ad3c2b9e4b..fec7b52ea701bc6a80797915c62b4234
  }
  
  /// What a committed command buffer's commands reach of Shared memory, merged: every range, which
-@@ -198,25 +234,33 @@ pub(crate) struct Ranges {
+@@ -201,25 +237,33 @@ pub(crate) struct Ranges {
  }
  
  impl Ranges {
@@ -157,7 +157,7 @@ index 27f1eb5435017967746fda498fa3e6ad3c2b9e4b..fec7b52ea701bc6a80797915c62b4234
          for texture in kept.textures.iter() {
              let range = texture.shared_range(atom);
              if texture.copied_shared() {
-@@ -267,6 +311,8 @@ impl Coherence {
+@@ -270,6 +314,8 @@ impl Coherence {
          Box::new(Recorded {
              atom: self.atom,
              writes: Writes::default(),
@@ -167,7 +167,7 @@ index 27f1eb5435017967746fda498fa3e6ad3c2b9e4b..fec7b52ea701bc6a80797915c62b4234
          })
      }
 diff --git a/crates/metal2vulkan-runtime/src/command.rs b/crates/metal2vulkan-runtime/src/command.rs
-index 2264105428cc67bdf82334234e35f8d3346d1af3..0118d87f4e44eb06e563e0a3050ea8e257f79c50 100644
+index 7b00450bcf38ca5e8e4a3e47e33c65044776b4cf..bf13e426c14911a4eaf57b69fa80f75d8cb5c66c 100644
 --- a/crates/metal2vulkan-runtime/src/command.rs
 +++ b/crates/metal2vulkan-runtime/src/command.rs
 @@ -783,7 +783,7 @@ impl CommandBuffer {
@@ -226,10 +226,10 @@ index 9a83373d5df129eec68b51e1f36ae036bba5ab90..0d35e7f0f92343303b86742a4c3acc24
              if building.copies_over() && (unbound || self.copied > 0 || ahead) {
                  let reached = accesses.overs(interface, unbound || ahead, false);
 diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
-index e7ec603d1aa9b71027da2f5350fdd9d0b69d29af..4ae2d10a56fe2c71d5edac54279f3dedf4a31c42 100644
+index 295416a7b69dd5919ddb6839f9b812f7db9bae4e..d53b0cdeadd5f49297e5d81893f7941cead0dc07 100644
 --- a/crates/metal2vulkan-runtime/src/render_encoder.rs
 +++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
-@@ -3202,7 +3202,7 @@ impl RenderCommandEncoder {
+@@ -3241,7 +3241,7 @@ impl RenderCommandEncoder {
      pub fn use_heap(&mut self, heap: BlockId) -> Result<(), Error> {
          let building = self.building();
          let block = building.device.block(heap)?;
@@ -238,7 +238,7 @@ index e7ec603d1aa9b71027da2f5350fdd9d0b69d29af..4ae2d10a56fe2c71d5edac54279f3ded
          let unmoved = alias::unmoved(building.device.core(), heap);
          let uses = alias::uses(unmoved.iter().map(|place| (Some(place), Access::Read)));
          if !uses.is_empty() {
-@@ -4188,6 +4188,14 @@ impl RenderCommandEncoder {
+@@ -4269,6 +4269,14 @@ impl RenderCommandEncoder {
          if unslotted {
              building.count(Metric::UnslottedAttachmentReads);
          }
