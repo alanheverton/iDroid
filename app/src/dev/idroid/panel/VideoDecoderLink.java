@@ -160,7 +160,7 @@ final class VideoDecoderLink implements Closeable {
         } catch (EOFException ignored) {
             // The guest can abandon a session without draining it, e.g. on a seek.
         } catch (IOException | ErrnoException | RuntimeException e) {
-            if (!closed) Log.w(TAG, "Video session ended: " + e.getClass().getSimpleName());
+            if (!closed) Log.w(TAG, "Video session ended: " + e.getClass().getSimpleName() + ": " + e.getMessage());
         } finally {
             finished(socket);
             try { socket.close(); } catch (IOException ignored) {}
@@ -228,19 +228,27 @@ final class VideoDecoderLink implements Closeable {
     // The guest knows the presentation times. A player can wait for each
     // picture before it submits the next sample, even with B frames.
     static boolean startDecoder(MediaCodec codec, MediaFormat format) {
-        if (Build.VERSION.SDK_INT >= 31
-                && MediaFormat.MIMETYPE_VIDEO_AVC.equals(format.getString(MediaFormat.KEY_MIME))) {
-            String order = "vendor.qti-ext-dec-picture-order.enable";
-            boolean supported = false;
+        if (Build.VERSION.SDK_INT >= 31) {
+            String mime = format.getString(MediaFormat.KEY_MIME);
+            String param = null;
+            int value = 0;
             try {
-                supported = codec.getSupportedVendorParameters().contains(order);
+                java.util.List<String> params = codec.getSupportedVendorParameters();
+                if (MediaFormat.MIMETYPE_VIDEO_AVC.equals(mime)
+                        && params.contains("vendor.qti-ext-dec-picture-order.enable")) {
+                    param = "vendor.qti-ext-dec-picture-order.enable";
+                    value = 1;
+                } else if (params.contains("vendor.sec-dec-output.display-delay.value")) {
+                    param = "vendor.sec-dec-output.display-delay.value";
+                    value = 0;
+                }
             } catch (IllegalArgumentException | IllegalStateException e) {
-                Log.w(TAG, "Could not query AVC decode order", e);
+                Log.w(TAG, "Could not query decoder picture-order parameters", e);
             }
-            if (supported) {
+            if (param != null) {
                 // 仅在解码器明确支持时请求按解码顺序返回，时间戳标签仍交给客体配对。
                 MediaFormat ordered = new MediaFormat(format);
-                ordered.setInteger(order, 1);
+                ordered.setInteger(param, value);
                 try {
                     codec.configure(ordered, null, null, 0);
                     codec.start();
@@ -248,7 +256,7 @@ final class VideoDecoderLink implements Closeable {
                 } catch (IllegalArgumentException | IllegalStateException e) {
                     if (e instanceof MediaCodec.CodecException && ((MediaCodec.CodecException) e)
                             .getErrorCode() == MediaCodec.CodecException.ERROR_RECLAIMED) throw e;
-                    Log.w(TAG, "AVC decode order unavailable, retrying the default configuration", e);
+                    Log.w(TAG, "Decode-order parameter " + param + " unavailable, retrying default", e);
                     codec.reset();
                 }
             }
