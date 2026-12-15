@@ -192,14 +192,24 @@ enum Device {
         int w = Math.max(dm[0], dm[1]);
         int h = Math.min(dm[0], dm[1]);
         if (w < 1280 || h < 720) { w = 1920; h = 1080; }
-        // Cap width at 2560 while keeping even dimensions and aspect ratio.
-        if (w > 2560) {
-            h = Math.round(h * (2560f / w));
-            w = 2560;
+        // Default to 1920px wide (1920x1200 on 16:10 tablets) to keep 4-CU GPUs like Xclipse 540
+        // smooth; optional files/mac/panel-max-width overrides the cap (1280..2560).
+        int maxW = 1920;
+        try {
+            File override = new File(MAC.home(c), "panel-max-width");
+            if (override.isFile()) {
+                int v = Integer.parseInt(new String(Files.readAllBytes(override.toPath()), StandardCharsets.UTF_8).trim());
+                if (v >= 1280 && v <= 2560) maxW = v;
+            }
+        } catch (IOException | NumberFormatException ignored) { }
+        if (w > maxW) {
+            h = Math.round(h * ((float) maxW / w));
+            w = maxW;
         }
         w &= ~1;
         h &= ~1;
-        int ppi = dm[2] >= 120 && dm[2] <= 1000 ? dm[2] : 416;
+        int ppi = w < 2560 ? MacDesktop.recommendedDpi(w, h)
+                : (dm[2] >= 120 && dm[2] <= 1000 ? dm[2] : 416);
         return new int[] {w, h, ppi};
     }
 
