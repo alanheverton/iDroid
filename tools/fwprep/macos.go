@@ -815,7 +815,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-5-s10fe\n"
+const macLaunchdPruneVersion = "mac-5-s10fe-v2\n"
 
 // applyMacLaunchdPruning prunes System launchd jobs, removes legacy desktop backdrop
 // helper artifacts on upgrade, and writes the prune version stamp only once all writes succeed.
@@ -851,6 +851,8 @@ func tuneMacHeavyXPCs(root string) error {
 	xpcs := []string{
 		"System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/Info.plist",
 		"System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/Info.plist",
+		"System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.ComponentTagHelper.xpc/Contents/Info.plist",
+		"System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.InfoHelper.xpc/Contents/Info.plist",
 	}
 	for _, rel := range xpcs {
 		p := filepath.Join(root, rel)
@@ -1028,6 +1030,7 @@ func ensureMacDNSJob(root string) error {
 	if !changed {
 		return nil
 	}
+	pruneMacSystemLibraryTreeState(doc)
 	out, err := plist.Marshal(doc, plist.BinaryFormat)
 	if err != nil {
 		return err
@@ -1155,6 +1158,7 @@ func pruneMacLaunchd(root string) error {
 			delete(job, "LaunchEvents")
 		}
 	}
+	pruneMacSystemLibraryTreeState(doc)
 	out, err := plist.Marshal(doc, plist.BinaryFormat)
 	if err != nil {
 		return err
@@ -1213,6 +1217,61 @@ func pruneMacLaunchd(root string) error {
 		return err
 	}
 	return nil
+}
+
+// pruneMacSystemLibraryTreeState updates the cached XPC service metadata inside launchd.plist's
+// SystemLibraryTreeState (which macOS 27 launchd reads in preference to on-disk Info.plists):
+// consolidates per-client XPC services that spawn 20+ copies into User-scoped singletons and
+// drops x86-64-only audio component scanners that always fail with ENOEXEC on arm64.
+func pruneMacSystemLibraryTreeState(doc map[string]any) {
+	tree, ok := doc["SystemLibraryTreeState"].(map[string]any)
+	if !ok {
+		return
+	}
+	consolidate := map[string]bool{
+		"com.apple.SetStoreUpdateService":    true,
+		"com.apple.audio.SandboxHelper":      true,
+		"com.apple.audio.ComponentTagHelper": true,
+		"com.apple.audio.InfoHelper":         true,
+	}
+	drop := map[string]bool{
+		"com.apple.audio.CarbonComponentScanner.x86-64": true,
+		"com.apple.audio.AUHostingService.x86-64":       true,
+	}
+	for _, rawEntry := range tree {
+		entry, ok := rawEntry.(map[string]any)
+		if !ok {
+			continue
+		}
+		sbs, ok := entry["_serviceBundles"].([]any)
+		if !ok || len(sbs) == 0 {
+			continue
+		}
+		kept := sbs[:0]
+		changed := false
+		for _, rawSB := range sbs {
+			sb, ok := rawSB.(map[string]any)
+			if !ok {
+				kept = append(kept, rawSB)
+				continue
+			}
+			ip, _ := sb["_infoPlist"].(map[string]any)
+			bid, _ := ip["CFBundleIdentifier"].(string)
+			if drop[bid] {
+				changed = true
+				continue
+			}
+			if consolidate[bid] {
+				if xpc, _ := ip["XPCService"].(map[string]any); xpc != nil {
+					xpc["ServiceType"] = "User"
+				}
+			}
+			kept = append(kept, rawSB)
+		}
+		if changed {
+			entry["_serviceBundles"] = kept
+		}
+	}
 }
 
 // pruneMacLaunchDir backs up relDir to relDir.orig on first run and rewrites it
