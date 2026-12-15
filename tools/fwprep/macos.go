@@ -643,6 +643,17 @@ var macDisabledDaemons = map[string]bool{
 	"com.apple.coreduetd":                        true,
 	"com.apple.biomed":                           true,
 	"com.apple.ospredictiond":                    true,
+	// S10 FE+ (8 GB RAM) extra daemon pruning:
+	// logd_helper crash-loops under ikernel (libmalloc VM_RECLAIM_SUCCESS assertion).
+	"com.apple.logd_helper":                      true,
+	"com.apple.logd_reporter":                    true,
+	"com.apple.triald.system":                    true,
+	"com.apple.audioanalyticsd":                  true,
+	"com.apple.bluetoothaudiod":                  true,
+	"com.apple.familycontrols":                   true,
+	"com.apple.security.xprotectd":               true,
+	"com.apple.milod":                            true,
+	"com.apple.modelcatalogd":                    true,
 }
 
 // Core user-session LaunchAgents that keep RunAtLoad/KeepAlive verbatim for LoginWindow
@@ -771,6 +782,25 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.spindump_agent":                               true,
 	"com.apple.symptomsd-diag.agent":                         true,
 	"com.apple.accessibility.axassetsd":                      true,
+	// S10 FE+ (8 GB RAM) extra agent pruning (keeps System Settings AI deps untouched):
+	"com.apple.macos.studentd":                               true,
+	"com.apple.passd":                                        true,
+	"com.apple.duetexpertd":                                  true,
+	"com.apple.triald":                                       true,
+	"com.apple.translationd":                                 true,
+	"com.apple.Safari.PasswordBreachAgent":                   true,
+	"com.apple.SafariBookmarksSyncAgent":                     true,
+	"com.apple.SafariNotificationAgent":                      true,
+	"com.apple.webprivacyd":                                  true,
+	"com.apple.familycontrols.useragent":                     true,
+	"com.apple.FamilyControlsAgent":                          true,
+	"com.apple.familynotificationd":                          true,
+	"com.apple.followupd":                                    true,
+	"com.apple.FollowUpUI":                                   true,
+	"com.apple.contacts.donation-agent":                      true,
+	"com.apple.contacts.postersyncd":                         true,
+	"com.apple.historicalaudiod":                             true,
+	"com.apple.audio.micactivityd":                           true,
 }
 
 func macJobProgram(job map[string]any) string {
@@ -785,7 +815,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-5\n"
+const macLaunchdPruneVersion = "mac-5-s10fe\n"
 
 // applyMacLaunchdPruning prunes System launchd jobs, removes legacy desktop backdrop
 // helper artifacts on upgrade, and writes the prune version stamp only once all writes succeed.
@@ -799,6 +829,12 @@ func applyMacLaunchdPruning(root string) error {
 	if err := disableMacBluetoothAudioPlugin(root); err != nil {
 		return err
 	}
+	if err := tuneMacHeavyXPCs(root); err != nil {
+		return err
+	}
+	if err := disableMacVideoWallpapers(root); err != nil {
+		return err
+	}
 	if err := removeLegacyMacDesktopBackdrop(root); err != nil {
 		return err
 	}
@@ -807,6 +843,76 @@ func applyMacLaunchdPruning(root string) error {
 		return err
 	}
 	return os.Chmod(stampPath, 0o444)
+}
+
+// tuneMacHeavyXPCs changes per-client XPC services that otherwise spawn 25+ concurrent
+// copies (consuming >1.8 GiB RSS on 8 GB tablets) from ServiceType=Application to User.
+func tuneMacHeavyXPCs(root string) error {
+	xpcs := []string{
+		"System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/Info.plist",
+		"System/Library/Frameworks/AudioToolbox.framework/XPCServices/com.apple.audio.SandboxHelper.xpc/Contents/Info.plist",
+	}
+	for _, rel := range xpcs {
+		p := filepath.Join(root, rel)
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		var doc map[string]any
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			continue
+		}
+		xpc, _ := doc["XPCService"].(map[string]any)
+		if xpc == nil {
+			continue
+		}
+		if cur, _ := xpc["ServiceType"].(string); cur == "User" {
+			continue
+		}
+		xpc["ServiceType"] = "User"
+		out, err := plist.Marshal(doc, plist.XMLFormat)
+		if err != nil {
+			return err
+		}
+		if err := writeFileAtomic(p, out); err != nil {
+			return err
+		}
+		_ = os.Chmod(p, 0o444)
+	}
+	return nil
+}
+
+// disableMacVideoWallpapers moves animated aerial/dynamic wallpaper extensions out of
+// ExtensionKit so they do not spawn multiple VTDecoderXPCService video decoders in background.
+func disableMacVideoWallpapers(root string) error {
+	exts := []string{
+		"WallpaperAerialsExtension.appex",
+		"WallpaperDynamicExtension.appex",
+	}
+	dstDir := filepath.Join(root, "System/Library/ExtensionKit/Extensions.disabled")
+	for _, name := range exts {
+		src := filepath.Join(root, "System/Library/ExtensionKit/Extensions", name)
+		if _, err := os.Stat(src); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if err := os.MkdirAll(dstDir, 0o755); err != nil {
+			return err
+		}
+		dst := filepath.Join(dstDir, name)
+		if err := os.RemoveAll(dst); err != nil {
+			return err
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // disableMacBluetoothAudioPlugin moves BTAudioHALPlugin.driver out of coreaudiod's
