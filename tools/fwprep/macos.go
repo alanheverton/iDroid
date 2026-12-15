@@ -644,8 +644,6 @@ var macDisabledDaemons = map[string]bool{
 	"com.apple.biomed":                           true,
 	"com.apple.ospredictiond":                    true,
 	// S10 FE+ (8 GB RAM) extra daemon pruning:
-	// logd_helper crash-loops under ikernel (libmalloc VM_RECLAIM_SUCCESS assertion).
-	"com.apple.logd_helper":                      true,
 	"com.apple.logd_reporter":                    true,
 	"com.apple.triald.system":                    true,
 	"com.apple.audioanalyticsd":                  true,
@@ -815,7 +813,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-5-s10fe-v2\n"
+const macLaunchdPruneVersion = "mac-5-s10fe-v3\n"
 
 // applyMacLaunchdPruning prunes System launchd jobs, removes legacy desktop backdrop
 // helper artifacts on upgrade, and writes the prune version stamp only once all writes succeed.
@@ -1235,8 +1233,11 @@ func pruneMacSystemLibraryTreeState(doc map[string]any) {
 		"com.apple.audio.InfoHelper":         true,
 	}
 	drop := map[string]bool{
-		"com.apple.audio.CarbonComponentScanner.x86-64": true,
-		"com.apple.audio.AUHostingService.x86-64":       true,
+		"com.apple.audio.CarbonComponentScanner.x86-64":              true,
+		"com.apple.audio.AUHostingService.x86-64":                    true,
+		"com.apple.automator.actionLoader.x86_64":                    true,
+		"com.apple.systempreferences.legacyLoader.x86_64":            true,
+		"com.apple.appkit.xpc.LegacyExternalColorPickerService.x86_64": true,
 	}
 	for _, rawEntry := range tree {
 		entry, ok := rawEntry.(map[string]any)
