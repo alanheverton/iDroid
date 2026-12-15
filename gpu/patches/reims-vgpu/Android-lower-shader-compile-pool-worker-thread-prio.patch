@@ -19,13 +19,13 @@ Signed-off-by: Baran Yilmaz <gereksiz343575@gmail.com>
  5 files changed, 26 insertions(+)
 
 diff --git a/crates/reims-vgpu-vulkan/src/os.rs b/crates/reims-vgpu-vulkan/src/os.rs
-index 0a1bad855d5019f66f1d543b08b72c6bad45e5cb..245d6efa479ded63b5b705a9a6cd4b76f2ab8563 100644
+index 1bd32e2ae79f348b58f20016c0d310d7b0ba7e5f..3a5f46cbd916aadeb49d7edc5632e73d4a5296a9 100644
 --- a/crates/reims-vgpu-vulkan/src/os.rs
 +++ b/crates/reims-vgpu-vulkan/src/os.rs
-@@ -70,6 +70,9 @@ pub(crate) use host_os::keep_thread_name;
- /// more is followed by a trim of the heap on a thread of its own, which hands back to Linux the
- /// memory the make's translation left free (`os/linux/heap_trim.rs`); nothing on other hosts.
- pub use host_os::make_ended;
+@@ -87,6 +87,9 @@ pub fn ask_wake_slice() {}
+ /// no request for a thread's CPU slice.
+ #[cfg(not(any(target_os = "linux", target_os = "android")))]
+ pub fn keep_kernel_slice() {}
 +/// Lowers the calling shader compile-pool thread's scheduling priority on Android so background
 +/// compilation yields CPU headroom to frame-critical render and display threads.
 +pub use host_os::deprioritize_compile_thread;
@@ -33,10 +33,10 @@ index 0a1bad855d5019f66f1d543b08b72c6bad45e5cb..245d6efa479ded63b5b705a9a6cd4b76
  /// pacing line (`crate::pacing`): from `/proc/self/task` on Linux, with the Mach thread info calls
  /// on macOS, and from a ToolHelp snapshot with `GetThreadTimes` on Windows
 diff --git a/crates/reims-vgpu-vulkan/src/os/linux.rs b/crates/reims-vgpu-vulkan/src/os/linux.rs
-index 6080fe93ab81a0aba5f77d17ac95d682201a9c7e..8a2d037538b07681b24235d2d87e5394ed66f435 100644
+index 095723f4b9f33d4b8c881f63e47b1004b6d058e2..d7e66e4043babf6f86688b122b1788fc29348260 100644
 --- a/crates/reims-vgpu-vulkan/src/os/linux.rs
 +++ b/crates/reims-vgpu-vulkan/src/os/linux.rs
-@@ -101,6 +101,22 @@ pub fn install_process_services() {
+@@ -104,6 +104,22 @@ pub fn install_process_services() {
  #[cfg(not(target_env = "gnu"))]
  pub fn make_ended(_took: std::time::Duration) {}
  
@@ -88,13 +88,13 @@ index 968362e83e8ec557b570a7cb24b29b7fb68f98e4..e05e60e844210dbe21b524e592bc0c5f
  /// none, as there is no Metal here to ask, so the runtime's own stands.
  pub fn default_registry_id() -> Option<u64> {
 diff --git a/crates/reims-vgpu/src/graphics/compile.rs b/crates/reims-vgpu/src/graphics/compile.rs
-index 110e305b7e46dadac5ec3dbcb4ec45a6d427043f..abb2161f52efddcbd98802e7c1546c72c28d65fe 100644
+index 19678a730487d98cc8816717c87224efe2fd47ee..8f0ecc0a3396cd9ae94b0310c3a7aff956d573f4 100644
 --- a/crates/reims-vgpu/src/graphics/compile.rs
 +++ b/crates/reims-vgpu/src/graphics/compile.rs
-@@ -480,6 +480,7 @@ impl CompilePool {
-                 .name(format!("{THREAD_PREFIX}{i}"))
-                 .spawn(move || {
+@@ -549,6 +549,7 @@ impl CompilePool {
                      reims_vgpu_vulkan::pacing::name_this_thread();
+                     // Long work, off the guest's wake path, maybe started from a thread on it.
+                     reims_vgpu_vulkan::os::keep_kernel_slice();
 +                    reims_vgpu_vulkan::os::deprioritize_compile_thread();
                      while let Some(queued) = next_compile(&shared) {
                          #[cfg(test)]
