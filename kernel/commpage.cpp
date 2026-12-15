@@ -20,6 +20,8 @@
 #include "vm.h"
 
 extern "C" __attribute__((visibility("hidden"))) uint64_t g_fast_time_boot_cnt = 0;
+extern "C" __attribute__((visibility("hidden"))) uint64_t g_fast_time_mul_int = 0;
+extern "C" __attribute__((visibility("hidden"))) uint64_t g_fast_time_mul_frac = 0;
 extern "C" __attribute__((visibility("hidden"))) uint32_t g_fast_time_mode = 0;
 
 namespace idroid::commpage {
@@ -102,21 +104,33 @@ uint64_t capabilities(int ncpu) {
 
 uint64_t frequency() { return kFrequency; }
 
+struct Scale {
+  uint64_t mul_int;
+  uint64_t mul_frac;
+};
+
+Scale make_scale(uint64_t rate) {
+  if (!rate) return {0, 0};
+  const uint64_t mul_int = kFrequency / rate;
+  const uint64_t rem = kFrequency % rate;
+  const uint64_t mul_frac = static_cast<uint64_t>((static_cast<__uint128_t>(rem) << 64) / rate);
+  return {mul_int, mul_frac};
+}
+
+const Scale host_scale = make_scale(host_rate);
+
 uint64_t absolute_time() {
   const uint64_t elapsed = cntvct() - boot_counter;
-  if (host_rate == kFrequency) return kFrequency + elapsed;
-  if (host_rate == 19200000) return kFrequency + elapsed + (elapsed >> 2);
-  return kFrequency + elapsed / host_rate * kFrequency +
-         elapsed % host_rate * kFrequency / host_rate;
+  const uint64_t frac =
+      static_cast<uint64_t>((static_cast<__uint128_t>(elapsed) * host_scale.mul_frac) >> 64);
+  return kFrequency + elapsed * host_scale.mul_int + frac;
 }
 
 void update_fast_time(bool allow) {
   g_fast_time_boot_cnt = boot_counter;
-  uint32_t mode = 0;
-  if (allow) {
-    if (host_rate == kFrequency) mode = 1;
-    else if (host_rate == 19200000) mode = 2;
-  }
+  g_fast_time_mul_int = host_scale.mul_int;
+  g_fast_time_mul_frac = host_scale.mul_frac;
+  const uint32_t mode = (allow && host_rate > 0) ? 1u : 0u;
   __atomic_store_n(&g_fast_time_mode, mode, __ATOMIC_RELEASE);
 }
 
