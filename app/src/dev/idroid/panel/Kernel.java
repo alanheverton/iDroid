@@ -35,6 +35,7 @@ final class Kernel {
     private static Process process;  // the first ikernel process (launchd), if this app process started it
     private static final String AVC_DECODER = "--avc-decoder";
     private static final String HEVC_DECODER = "--hevc-decoder";
+    private static final String VP9_DECODER = "--vp9-decoder";
     private static VideoDecoderLink video;  // owned by this boot, not by an Activity
     private static volatile int generation;  // one more for each boot, to tell a watcher its boot is gone
     private static final Object bootLock = new Object();  // a boot beginning and a watcher reporting do not cross
@@ -229,7 +230,8 @@ final class Kernel {
     private static java.util.List<String> takeDecoderOptions(java.util.List<String> args) {
         java.util.List<String> requested = new java.util.ArrayList<>();
         for (int i = 0; i < args.size() && args.get(i).startsWith("-"); ) {
-            if (AVC_DECODER.equals(args.get(i)) || HEVC_DECODER.equals(args.get(i))) {
+            if (AVC_DECODER.equals(args.get(i)) || HEVC_DECODER.equals(args.get(i))
+                    || VP9_DECODER.equals(args.get(i))) {
                 requested.add(args.remove(i));
             } else i += BootStats.optionWidth(args.get(i));
         }
