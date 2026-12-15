@@ -31,13 +31,16 @@ import java.io.FileDescriptor;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-/** One hardware AVC or HEVC session at a time on an app-private socket. */
+/** Hardware AVC or HEVC decode sessions on an app-private socket (up to MAX_SESSIONS concurrent). */
 final class VideoDecoderLink implements Closeable {
     private static final String TAG = "iDroidVideo";
     private static final int EOS = MediaCodec.BUFFER_FLAG_END_OF_STREAM;
     private static final int PAUSE_MS = 5 * 60 * 1000;
+    private static final int MAX_SESSIONS = 4;
+    private static final int SOCKET_BUF_BYTES = 4 * 1024 * 1024;
     private final File path;
-    private LocalSocket bound, current; // guarded by this
+    private LocalSocket bound; // guarded by this
+    private final java.util.Set<LocalSocket> active = new java.util.HashSet<>(); // guarded by this
     private volatile boolean closed;
 
     VideoDecoderLink(File path) { this.path = path; }
@@ -114,7 +117,8 @@ final class VideoDecoderLink implements Closeable {
     @Override public synchronized void close() {
         if (closed) return;
         closed = true;
-        if (current != null) shutdown(current);
+        for (LocalSocket s : active) shutdown(s);
+        active.clear();
         if (bound != null) {
             shutdown(bound); // wake accept(); the listener thread owns the descriptors
             path.delete();
@@ -126,11 +130,11 @@ final class VideoDecoderLink implements Closeable {
             while (!closed) {
                 LocalSocket peer = listener.accept();
                 synchronized (this) {
-                    if (closed || current != null) { // reject a second session without queuing behind a paused one
+                    if (closed || active.size() >= MAX_SESSIONS) {
                         peer.close();
                         continue;
                     }
-                    current = peer;
+                    active.add(peer);
                     new Thread(() -> servePeer(peer), "video-decoder").start();
                 }
             }
@@ -144,13 +148,17 @@ final class VideoDecoderLink implements Closeable {
     }
 
     private synchronized void finished(LocalSocket peer) {
-        if (current == peer) current = null;
+        active.remove(peer);
     }
 
     private void servePeer(LocalSocket socket) {
         try {
             if (socket.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
             socket.setSoTimeout(5000); // LocalSocket sets both SO_RCVTIMEO and SO_SNDTIMEO
+            try {
+                socket.setSendBufferSize(SOCKET_BUF_BYTES);
+                socket.setReceiveBufferSize(512 * 1024);
+            } catch (IOException ignored) {}
             // connect() alone cannot distinguish a busy listener. Only an admitted
             // client should take over from the guest's existing decoder factory.
             int mask = capabilities();
@@ -212,6 +220,14 @@ final class VideoDecoderLink implements Closeable {
                 if (!readable) continue;
                 if (Build.VERSION.SDK_INT >= 30 && caps.isFeatureSupported(CodecCapabilities.FEATURE_LowLatency))
                     format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                if (!tenBit) {
+                    for (int color : caps.colorFormats) {
+                        if (color == CodecCapabilities.COLOR_FormatYUV420SemiPlanar) {
+                            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, color);
+                            break;
+                        }
+                    }
+                }
                 return info.getName();
             }
         }
@@ -274,7 +290,7 @@ final class VideoDecoderLink implements Closeable {
         private CameraYuv packer;
         private byte[] pixels;
         private long delivered;
-        private boolean outputEos, fullRange;
+        private boolean outputEos, fullRange, semiPlanar;
 
         void run(LocalSocket socket) throws IOException, ErrnoException {
             stream = new AvcProtocol(new DataInputStream(socket.getInputStream()));
@@ -298,6 +314,8 @@ final class VideoDecoderLink implements Closeable {
             codec = decoder(format, mime, stream.tenBit);
             try {
                 decodeOrder = startDecoder(codec, format);
+                semiPlanar = !stream.tenBit && format.getInteger(MediaFormat.KEY_COLOR_FORMAT)
+                        == CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
                 if (!stream.tenBit) packer = new CameraYuv(stream.width, stream.height, 0);
                 pixels = new byte[stream.width * stream.height * 3 / (stream.tenBit ? 1 : 2)];
                 Log.i(TAG, name + " decoder=" + codec.getName());
@@ -361,6 +379,10 @@ final class VideoDecoderLink implements Closeable {
                 MediaFormat format = codec.getOutputFormat();
                 fullRange = format.containsKey(MediaFormat.KEY_COLOR_RANGE)
                         && format.getInteger(MediaFormat.KEY_COLOR_RANGE) == MediaFormat.COLOR_RANGE_FULL;
+                if (!stream.tenBit && format.containsKey(MediaFormat.KEY_COLOR_FORMAT)) {
+                    int cf = format.getInteger(MediaFormat.KEY_COLOR_FORMAT);
+                    semiPlanar = cf == CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
+                }
                 return true;
             }
             if (index < 0) return index != MediaCodec.INFO_TRY_AGAIN_LATER;
@@ -400,6 +422,13 @@ final class VideoDecoderLink implements Closeable {
                 if (p[0].getPixelStride() != 2 || p[1].getPixelStride() != 4 || p[2].getPixelStride() != 4)
                     throw new IOException("Bad P010 pixel strides");
                 stream.packP010(pixels, y, p[0].getRowStride(), u, p[1].getRowStride(), v, p[2].getRowStride());
+                return;
+            }
+            if (semiPlanar && p[0].getPixelStride() == 1
+                    && CameraYuv.isInterleavedNv12(u, p[1].getRowStride(), p[1].getPixelStride(),
+                            v, p[2].getRowStride(), p[2].getPixelStride(), stream.width, stream.height)) {
+                packer.copyNv12Direct(pixels, 0, y, p[0].getRowStride(),
+                        u, p[1].getRowStride(), v, p[2].getRowStride());
                 return;
             }
             packer.copy(pixels, 0, y, p[0].getRowStride(), p[0].getPixelStride(),
