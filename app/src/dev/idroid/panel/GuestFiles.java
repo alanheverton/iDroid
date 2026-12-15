@@ -71,7 +71,12 @@ final class GuestFiles {
 
     private static void camera(Context c, File root) {
         File staging = new File(c.getFilesDir(), "camera-provider");
-        if (copyCached(c, "assets/camera/", staging) == 0) return;
+        if (copyCached(c, "assets/camera/", staging) == 0) {
+            // S23 8 GB profile: when ISP.mediacapture is omitted from the APK, clean any
+            // previously installed copy so Gpu.java automatically passes --gpu-not cameracaptured.
+            new File(root, "System/Library/MediaCapture/ISP.mediacapture").delete();
+            return;
+        }
         try {
             // With a "Back Ultra Wide Camera": the back camera at its widest zoom (0.6x on a Galaxy S24 Ultra).
             org.json.JSONObject lenses = CameraLink.capabilities(c);
