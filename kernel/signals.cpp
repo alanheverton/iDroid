@@ -1632,7 +1632,7 @@ static bool has_decoder_abi() {
   for (uint8_t b : loader::g_cache.uuid) fingerprint = (fingerprint ^ b) * 1099511628211ull;
   for (const avc::Target& t : avc::kTargets) {
     if (fingerprint != t.cache_fingerprint) continue;
-    if (t.mac ? (!avc::is_mac_service(g_exe_path) || !(avc::requested & (avc::kAvc | avc::kHevc)))
+    if (t.mac ? (!avc::is_mac_service(g_exe_path) || !(avc::requested & (avc::kAvc | avc::kHevc | avc::kVp9)))
               : strcmp(g_exe_path, avc::kService) != 0)
       continue;
     for (uintptr_t pc : {t.registration, t.resolve, t.factory, t.hevc_factory, t.create_session}) {

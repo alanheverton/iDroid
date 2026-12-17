@@ -240,6 +240,29 @@ public final class AvcProtocolTest {
         submit(hstream, 1, hevcSample);
     }
 
+    private static void vp9() throws IOException {
+        if (AvcProtocol.admission(true, true, true, true) != 0x87)
+            throw new AssertionError("VP9 admission");
+        if (AvcProtocol.admission(false, false, false, true) != 0x84)
+            throw new AssertionError("VP9-only admission");
+        byte[] key = {(byte) 0x82, 0x49, (byte) 0x83, 0x42, 0x00};
+        byte[] showExisting = {(byte) 0x88, 0x01};
+        ByteBuffer data = ByteBuffer.allocate(256).putInt(0x49565039).putInt(1280).putInt(720);
+        sample(data, 1, key);
+        sample(data, 2, showExisting);
+        AvcProtocol stream = open(data.putInt(0));
+        if (!stream.vp9 || stream.hevc || stream.tenBit || stream.csd0 != null || stream.pps != null)
+            throw new AssertionError("VP9 configuration");
+        submit(stream, 1, key);
+        submit(stream, 2, showExisting);
+        if (stream.readSample() != 0 || stream.takeTag(1000) != 1 || stream.takeTag(2000) != 2)
+            throw new AssertionError("VP9 EOS");
+        stream.checkReply(true, false);
+        ByteBuffer bad = ByteBuffer.allocate(64).putInt(0x49565039).putInt(320).putInt(192);
+        sample(bad, 1, new byte[]{0x00, 0x01, 0x02, 0x03});
+        reject("bad VP9 marker", IOException.class, () -> open(bad).readSample());
+    }
+
     public static void main(String[] args) throws IOException {
         // AVC is independent. Main alone cannot guarantee Main 10 before the SPS arrives.
         int[] masks = {0x80, 0x81, 0x80, 0x81, 0x80, 0x81, 0x82, 0x83};
@@ -251,6 +274,7 @@ public final class AvcProtocolTest {
         p010();
         croppedP010();
         trailingNonVcl();
+        vp9();
         ByteBuffer data = header();
         sample(data, 1, IDR);
         sample(data, 2, SLICE);

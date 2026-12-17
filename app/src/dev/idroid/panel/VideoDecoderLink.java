@@ -177,7 +177,8 @@ final class VideoDecoderLink implements Closeable {
     private static int capabilities() {
         boolean avc = supports(MediaFormat.MIMETYPE_VIDEO_AVC, false);
         boolean main = Build.VERSION.SDK_INT >= 33 && supports(MediaFormat.MIMETYPE_VIDEO_HEVC, false);
-        return AvcProtocol.admission(avc, main, main && supports(MediaFormat.MIMETYPE_VIDEO_HEVC, true));
+        boolean vp9 = supports(MediaFormat.MIMETYPE_VIDEO_VP9, false);
+        return AvcProtocol.admission(avc, main, main && supports(MediaFormat.MIMETYPE_VIDEO_HEVC, true), vp9);
     }
 
     private static void outputFormat(MediaFormat format, String mime, boolean tenBit) {
@@ -294,16 +295,18 @@ final class VideoDecoderLink implements Closeable {
             input.fd = socket.getFileDescriptor();
             input.events = (short) OsConstants.POLLIN;
             StructPollfd[] poll = {input};
-            String mime = stream.hevc ? MediaFormat.MIMETYPE_VIDEO_HEVC : MediaFormat.MIMETYPE_VIDEO_AVC;
-            String name = stream.hevc ? (stream.tenBit ? "HEVC Main10" : "HEVC") : "AVC";
+            String mime = stream.hevc ? MediaFormat.MIMETYPE_VIDEO_HEVC
+                    : stream.vp9 ? MediaFormat.MIMETYPE_VIDEO_VP9 : MediaFormat.MIMETYPE_VIDEO_AVC;
+            String name = stream.hevc ? (stream.tenBit ? "HEVC Main10" : "HEVC")
+                    : stream.vp9 ? "VP9" : "AVC";
             if (stream.tenBit && Build.VERSION.SDK_INT < 33) {
                 Log.w(TAG, "10-bit HEVC requires P010 support on API 33+");
                 return;
             }
             MediaFormat format = MediaFormat.createVideoFormat(mime, stream.width, stream.height);
             outputFormat(format, mime, stream.tenBit);
-            format.setByteBuffer("csd-0", stream.csd0);
-            if (!stream.hevc) format.setByteBuffer("csd-1", stream.pps);
+            if (stream.csd0 != null) format.setByteBuffer("csd-0", stream.csd0);
+            if (!stream.hevc && stream.pps != null) format.setByteBuffer("csd-1", stream.pps);
             // Only this worker accesses or releases the codec. close() just wakes the socket.
             if (closed) return;
             codec = decoder(format, mime, stream.tenBit);

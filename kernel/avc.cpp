@@ -69,7 +69,7 @@ struct Api {
   Size (*CVPixelBufferGetHeightOfPlane)(Ref, Size);
   int (*CVPixelBufferUnlockBaseAddress)(Ref, Size);
 
-  bool load(bool hevc) {
+  bool load(unsigned codec) {
 #define RESOLVE(fn) \
   if (!(fn = symbol<decltype(fn)>(#fn))) return false
     RESOLVE(open);
@@ -92,10 +92,14 @@ struct Api {
     RESOLVE(CMDerivedObjectCreate);
     RESOLVE(CMBaseObjectGetDerivedStorage);
     RESOLVE(CMVideoFormatDescriptionGetDimensions);
-    getParameterSet =
-        symbol<decltype(getParameterSet)>(hevc ? "CMVideoFormatDescriptionGetHEVCParameterSetAtIndex"
-                                               : "CMVideoFormatDescriptionGetH264ParameterSetAtIndex");
-    if (!getParameterSet) return false;
+    if (codec != kVp9) {
+      getParameterSet =
+          symbol<decltype(getParameterSet)>(codec == kHevc ? "CMVideoFormatDescriptionGetHEVCParameterSetAtIndex"
+                                                           : "CMVideoFormatDescriptionGetH264ParameterSetAtIndex");
+      if (!getParameterSet) return false;
+    } else {
+      getParameterSet = nullptr;
+    }
     RESOLVE(CMSampleBufferGetDataBuffer);
     RESOLVE(CMBlockBufferGetDataLength);
     RESOLVE(CMBlockBufferCopyDataBytes);
@@ -115,7 +119,10 @@ struct Api {
     return true;
   }
 
-  int connect(bool hevc) const { return open(hevc ? kHevcDevice : kDevice, 2); }  // O_RDWR
+  int connect(unsigned codec) const {
+    const char* dev = codec == kHevc ? kHevcDevice : codec == kVp9 ? kVp9Device : kDevice;
+    return open(dev, 2);  // O_RDWR
+  }
 };
 
 struct Pending {
@@ -127,7 +134,8 @@ struct Video {
   Api api;
   Ref session, format;
   int fd;
-  bool stopped, changingFd, hevc, primeIsCra, skipRasl;
+  unsigned codec;
+  bool stopped, changingFd, primeIsCra, skipRasl;
   unsigned pixelFormat, rowBytes;
   unsigned width, height, submitted, delivered;
   static constexpr Size kChunkRows = 32;
@@ -186,7 +194,7 @@ struct Video {
     if (old >= 0) api.close(old);
   }
   bool reconnect() {
-    int next = api.connect(hevc);
+    int next = api.connect(codec);
     if (next < 0) return false;
     lockFd();
     bool accept = !cancelled();
@@ -203,33 +211,37 @@ struct Video {
       return false;
     width = dim.width;
     height = dim.height;
-    if (!put(hevc ? 0x49485631 : 0x49415631) || !put(width) || !put(height)) return false;  // IHV1 / IAV1
-    const Size sets = hevc ? 3 : 2;  // VPS (HEVC only), SPS, PPS
-    const uint8_t* params[3]{};
-    Size sizes[3]{}, count = 1;
-    for (Size i = 0; i < count; i++) {
-      const uint8_t* data = nullptr;
-      Size size = 0;
-      int length = 0;
-      if (api.getParameterSet(format, i, &data, &size, &count, &length) || length != 4 || count < sets ||
-          count > (hevc ? 16 : 2) || size < 2 || size > 65535 || !data)
-        return false;
-      Size slot = i;
-      if (hevc) {
-        // hvcC may include prefix/suffix SEI alongside the decoder parameter sets.
-        unsigned type = (data[0] >> 1) & 63;
-        if (type == 39 || type == 40) continue;
-        if (type < 32 || type > 34) return false;
-        slot = type - 32;
+    const uint32_t magic = codec == kHevc ? 0x49485631 : codec == kVp9 ? 0x49565039 : 0x49415631;
+    if (!put(magic) || !put(width) || !put(height)) return false;  // IHV1 / IVP9 / IAV1
+    if (codec != kVp9) {
+      const bool hevc = codec == kHevc;
+      const Size sets = hevc ? 3 : 2;  // VPS (HEVC only), SPS, PPS
+      const uint8_t* params[3]{};
+      Size sizes[3]{}, count = 1;
+      for (Size i = 0; i < count; i++) {
+        const uint8_t* data = nullptr;
+        Size size = 0;
+        int length = 0;
+        if (api.getParameterSet(format, i, &data, &size, &count, &length) || length != 4 || count < sets ||
+            count > (hevc ? 16 : 2) || size < 2 || size > 65535 || !data)
+          return false;
+        Size slot = i;
+        if (hevc) {
+          // hvcC may include prefix/suffix SEI alongside the decoder parameter sets.
+          unsigned type = (data[0] >> 1) & 63;
+          if (type == 39 || type == 40) continue;
+          if (type < 32 || type > 34) return false;
+          slot = type - 32;
+        }
+        if (params[slot]) return false;
+        params[slot] = data;
+        sizes[slot] = size;
       }
-      if (params[slot]) return false;
-      params[slot] = data;
-      sizes[slot] = size;
+      for (Size i = 0; i < sets; i++)
+        if (!params[i] || !put(sizes[i]) || !writeAll(params[i], sizes[i])) return false;
     }
-    for (Size i = 0; i < sets; i++)
-      if (!params[i] || !put(sizes[i]) || !writeAll(params[i], sizes[i])) return false;
     uint32_t status;
-    if (!get(status) || (status != 0 && !(hevc && status == 10))) return false;
+    if (!get(status) || (status != 0 && !(codec == kHevc && status == 10))) return false;
     // 重建会话时不能改变既有像素池的位深。P010 与 x420 的有效位均在高 10 位。
     unsigned next = status == 10 ? kX420 : k420v;
     if (pixelFormat && pixelFormat != next) return false;
@@ -418,6 +430,15 @@ bool annexB(uint8_t* bytes, Size n, bool hevc, Picture& picture) {
   return true;
 }
 
+bool vp9Keyframe(const uint8_t* b, Size n) {
+  if (n < 1 || ((b[0] >> 6) & 3) != 2) return false;
+  unsigned profile = ((b[0] >> 3) & 2) | ((b[0] >> 5) & 1);
+  int shift = profile == 3 ? 1 : 2;
+  bool showExisting = ((b[0] >> (shift + 1)) & 1) != 0;
+  bool interFrame = ((b[0] >> shift) & 1) != 0;
+  return !showExisting && !interFrame;
+}
+
 int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
   Video& v = *video(obj);
   if (info) *info = 0;
@@ -434,8 +455,13 @@ int decode(Ref obj, Ref frame, Ref sample, unsigned flags, unsigned* info) {
     v.capacity = n;
   }
   Picture picture = Picture::Other;
-  if (v.api.CMBlockBufferCopyDataBytes(block, 0, n, v.bytes) || !annexB(v.bytes, n, v.hevc, picture))
+  if (v.api.CMBlockBufferCopyDataBytes(block, 0, n, v.bytes)) return kBadData;
+  if (v.codec == kVp9) {
+    if (((v.bytes[0] >> 6) & 3) != 2) return kBadData;
+    if (vp9Keyframe(v.bytes, n)) picture = Picture::Idr;
+  } else if (!annexB(v.bytes, n, v.codec == kHevc, picture)) {
     return kBadData;
+  }
 
   // AVPlayer drains the initial preview before continuing the same session.
   // Re-prime the new codec without emitting the preview twice.
@@ -503,12 +529,13 @@ constexpr Decoder decoder = {3, start, decode, nullptr, nullptr, nullptr, nullpt
 constexpr Table table = {nullptr, &base, &decoder};
 }  // namespace
 
-static int create_decoder(unsigned type, Ref allocator, Ref* out, bool hevc) {
-  auto original = reinterpret_cast<Factory>(hevc ? active.hevc_factory : active.factory);
+static int create_decoder(unsigned type, Ref allocator, Ref* out, unsigned codec) {
+  auto original = reinterpret_cast<Factory>(codec == kHevc ? active.hevc_factory
+                                            : codec == kAvc ? active.factory : 0);
   auto fallback = [&]() -> int { return original ? original(type, allocator, out) : kUnsupported; };
   Api api;
-  if (!api.load(hevc)) return fallback();
-  int fd = api.connect(hevc);
+  if (!api.load(codec)) return fallback();
+  int fd = api.connect(codec);
   if (fd < 0) return fallback();
   int rc = api.CMDerivedObjectCreate(allocator, &table, api.VTVideoDecoderGetClassID(), out);
   if (rc) {
@@ -518,13 +545,14 @@ static int create_decoder(unsigned type, Ref allocator, Ref* out, bool hevc) {
   Video* v = api.CMBaseObjectGetDerivedStorage(*out);
   *v = {};
   v->api = api;
-  v->hevc = hevc;
+  v->codec = codec;
   v->fd = fd;
   return 0;
 }
 
-int create(unsigned type, Ref allocator, Ref* out) { return create_decoder(type, allocator, out, false); }
-int create_hevc(unsigned type, Ref allocator, Ref* out) { return create_decoder(type, allocator, out, true); }
+int create(unsigned type, Ref allocator, Ref* out) { return create_decoder(type, allocator, out, kAvc); }
+int create_hevc(unsigned type, Ref allocator, Ref* out) { return create_decoder(type, allocator, out, kHevc); }
+int create_vp9(unsigned type, Ref allocator, Ref* out) { return create_decoder(type, allocator, out, kVp9); }
 
 namespace {
 void log_line(const char* msg, Size len) {
@@ -579,6 +607,8 @@ void register_mac_decoders() {
     registered.fetch_or(kAvc, std::memory_order_release);
   if ((requested & kHevc) && register_rated_decoder(0x68766331u /*hvc1*/, create_hevc))
     registered.fetch_or(kHevc, std::memory_order_release);
+  if ((requested & kVp9) && register_rated_decoder(0x76703039u /*vp09*/, create_vp9))
+    registered.fetch_or(kVp9, std::memory_order_release);
 }
 }  // namespace
 

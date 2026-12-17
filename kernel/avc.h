@@ -5,10 +5,10 @@
 #include <cstring>
 
 namespace idroid::avc {
-inline constexpr unsigned kAvc = 1, kHevc = 2;
+inline constexpr unsigned kAvc = 1, kHevc = 2, kVp9 = 4;
 // Reject the old unqualified acknowledgement (1) on a mixed-version reattach.
 constexpr bool admitted(uint8_t reply, unsigned codec) {
-  return (reply & ~(kAvc | kHevc)) == 0x80 && (reply & codec);
+  return (reply & ~(kAvc | kHevc | kVp9)) == 0x80 && (reply & codec);
 }
 inline unsigned requested = 0;
 inline std::atomic<unsigned> registered{0};
@@ -19,6 +19,7 @@ inline constexpr char kMacWebKitGpuSuffix[] =
     "/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU";
 inline constexpr char kDevice[] = "/dev/idroid-avc";
 inline constexpr char kHevcDevice[] = "/dev/idroid-hevc";
+inline constexpr char kVp9Device[] = "/dev/idroid-vp9";
 
 inline bool is_mac_service(const char* exe) {
   if (!exe) return false;
@@ -54,6 +55,7 @@ inline Target active{};
 // Called in guest context, with the VideoToolbox decoder factory ABI.
 int create(unsigned codec, void* allocator, void** decoder);
 int create_hevc(unsigned codec, void* allocator, void** decoder);
+int create_vp9(unsigned codec, void* allocator, void** decoder);
 // Called in guest context once when iOS videocodecd registers its built-in hvc1 factory:
 // keeps the built-in decoder registered for HEIC/alpha/still-image fallback and adds
 // create_hevc alongside it at a higher VTRating for hardware video playback.

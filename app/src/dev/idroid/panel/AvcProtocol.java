@@ -7,11 +7,15 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
 
-/** One admission byte followed by IAV1 (AVC) or IHV1 (HEVC) framing with big-endian u32s. */
+/** One admission byte followed by IAV1 (AVC), IHV1 (HEVC), or IVP9 (VP9) framing with big-endian u32s. */
 final class AvcProtocol {
     // 首字节与旧版的固定回复 1 区分。工厂此时没有 SPS，不能先接管再判断位深。
     static int admission(boolean avc, boolean hevcMain, boolean hevcMain10P010) {
-        return 0x80 | (avc ? 1 : 0) | (hevcMain && hevcMain10P010 ? 2 : 0);
+        return admission(avc, hevcMain, hevcMain10P010, false);
+    }
+
+    static int admission(boolean avc, boolean hevcMain, boolean hevcMain10P010, boolean vp9) {
+        return 0x80 | (avc ? 1 : 0) | (hevcMain && hevcMain10P010 ? 2 : 0) | (vp9 ? 4 : 0);
     }
 
     private static final int MAX_SAMPLE = 4 * 1024 * 1024;
@@ -19,7 +23,7 @@ final class AvcProtocol {
     private static final byte[] VIDEO_Y = videoLevels(235);
     private static final byte[] VIDEO_UV = videoLevels(240);
     final int width, height;
-    final boolean hevc, tenBit;
+    final boolean hevc, vp9, tenBit;
     final ByteBuffer sps, pps, csd0;
     private final DataInputStream in;
     private final HashSet<Long> pending = new HashSet<>();
@@ -96,7 +100,8 @@ final class AvcProtocol {
         this.in = in;
         int magic = in.readInt();
         hevc = magic == 0x49485631;
-        if (!hevc && magic != 0x49415631) throw new IOException("Bad video header");
+        vp9 = magic == 0x49565039;
+        if (!hevc && !vp9 && magic != 0x49415631) throw new IOException("Bad video header");
         width = in.readInt();
         height = in.readInt();
         if (width <= 0 || height <= 0 || ((width | height) & 1) != 0 ||
@@ -110,6 +115,11 @@ final class AvcProtocol {
             csd0 = ByteBuffer.allocate(vps.remaining() + sps.remaining() + pps.remaining());
             csd0.put(vps).put(sps.duplicate()).put(pps.duplicate());
             csd0.flip();
+        } else if (vp9) {
+            sps = null;
+            pps = null;
+            csd0 = null;
+            tenBit = false;
         } else {
             sps = parameter(7);
             pps = parameter(8);
@@ -192,10 +202,14 @@ final class AvcProtocol {
         if (size != -1) throw new IOException("Unexpected video request");
         size = in.readInt();
         if (size == 0) return 0; // no tag or payload
-        if (size < 4 || size > MAX_SAMPLE) throw new IOException("Bad access unit size");
+        if (size < (vp9 ? 1 : 4) || size > MAX_SAMPLE) throw new IOException("Bad access unit size");
         if (Integer.toUnsignedLong(in.readInt()) != submitted + 1) throw new IOException("Bad input tag");
         if (size > data.length) data = new byte[Math.min(MAX_SAMPLE, size * 2)];
         in.readFully(data, 0, size);
+        if (vp9) {
+            if (((data[0] >> 6) & 3) != 2) throw new IOException("Bad VP9 frame marker");
+            return size;
+        }
         if (data[0] != 0 || data[1] != 0 ||
                 !(data[2] == 1 || (size >= 5 && data[2] == 0 && data[3] == 1)))
             throw new IOException("Expected Annex B access unit");

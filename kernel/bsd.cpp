@@ -790,8 +790,10 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
     }
     return host(fd);
   }
-  if (avc::requested && (!strcmp(host_path, avc::kDevice) || !strcmp(host_path, avc::kHevcDevice))) {
-    unsigned codec = !strcmp(host_path, avc::kDevice) ? avc::kAvc : avc::kHevc;
+  if (avc::requested && (!strcmp(host_path, avc::kDevice) || !strcmp(host_path, avc::kHevcDevice) ||
+                         !strcmp(host_path, avc::kVp9Device))) {
+    unsigned codec = !strcmp(host_path, avc::kDevice) ? avc::kAvc
+                     : !strcmp(host_path, avc::kHevcDevice) ? avc::kHevc : avc::kVp9;
     if (!(avc::registered.load() & codec)) return Sys::fail(d::EACCES_);
     if (!avc::is_service(g_exe_path) || (lflags & O_ACCMODE) != O_RDWR)
       return Sys::fail(d::EACCES_);

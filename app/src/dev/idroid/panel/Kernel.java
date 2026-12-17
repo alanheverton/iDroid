@@ -35,6 +35,7 @@ final class Kernel {
     private static Process process;  // the first ikernel process (launchd), if this app process started it
     private static final String AVC_DECODER = "--avc-decoder";
     private static final String HEVC_DECODER = "--hevc-decoder";
+    private static final String VP9_DECODER = "--vp9-decoder";
     private static VideoDecoderLink video;  // owned by this boot, not by an Activity
     private static boolean shuttingDown;  // terminal for this app process, guarded by Kernel.class
     private static volatile int generation;  // one more for each boot, to tell a watcher its boot is gone
@@ -274,6 +275,7 @@ final class Kernel {
         File ended = new File(home, "ikernel.reboot");
         ended.delete();  // what an earlier system said as it ended
         final int thisBoot = generation;
+        if (device != Device.MAC) decoders.remove(VP9_DECODER);
         if (device == Device.PHONE || device == Device.MAC) {
             video = VideoDecoderLink.forBoot(home, !decoders.isEmpty());
             if (video != null) cmd.addAll(beforeExtra, decoders);
@@ -314,7 +316,8 @@ final class Kernel {
     private static java.util.List<String> takeDecoderOptions(java.util.List<String> args) {
         java.util.List<String> requested = new java.util.ArrayList<>();
         for (int i = 0; i < args.size() && args.get(i).startsWith("-"); ) {
-            if (AVC_DECODER.equals(args.get(i)) || HEVC_DECODER.equals(args.get(i))) {
+            if (AVC_DECODER.equals(args.get(i)) || HEVC_DECODER.equals(args.get(i))
+                    || VP9_DECODER.equals(args.get(i))) {
                 requested.add(args.remove(i));
             } else i += BootStats.optionWidth(args.get(i));
         }
