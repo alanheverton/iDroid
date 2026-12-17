@@ -577,6 +577,8 @@ bool register_rated_decoder(unsigned codec, Factory factory) {
 void register_mac_decoders() {
   if ((requested & kAvc) && register_rated_decoder(0x61766331u /*avc1*/, create))
     registered.fetch_or(kAvc, std::memory_order_release);
+  if ((requested & kHevc) && register_rated_decoder(0x68766331u /*hvc1*/, create_hevc))
+    registered.fetch_or(kHevc, std::memory_order_release);
 }
 }  // namespace
 
