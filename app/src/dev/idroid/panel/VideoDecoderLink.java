@@ -365,6 +365,14 @@ final class VideoDecoderLink implements Closeable {
                 if (!receive(out, waitUs) && !eos && !(decodeOrder && waiting)) break;
             }
             if (closed) throw new IOException("Video link closed");
+            // Some hardware decoders (e.g. Exynos c2.exynos.h264.decoder when a new SPS raises
+            // output.delay) still buffer the initial picture despite display-delay=0. Fall back
+            // to pipelined async output instead of killing the session with an IOException.
+            if (decodeOrder && !eos && !outputEos && stream.awaitingLatest()) {
+                decodeOrder = false;
+                Log.w(TAG, "AVC decode-order stalled on frame " + stream.submitted()
+                        + ", falling back to pipelined output");
+            }
             stream.checkReply(outputEos, decodeOrder);
         }
 
