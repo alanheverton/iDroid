@@ -45,10 +45,10 @@ build() {
   fi
 }
 if [ "${1:-android}" = android ]; then
-  SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
-  NDK="${ANDROID_NDK:-$SDK/ndk/29.0.14206865}"
+  SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+  NDK="${ANDROID_NDK:-$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1)}"
   CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/bin/aarch64-linux-android29-clang"
-  build android env CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC" \
+  build android env CGO_ENABLED=1 CGO_CFLAGS="-O3 -march=armv9-a+crypto+crc+lse+fp16+dotprod+i8mm+bf16 -mtune=cortex-a720" GOOS=android GOARCH=arm64 CC="$CC" \
     ./with-apfs.sh build -trimpath -ldflags="-s -w"
 fi
 if [ "${1:-host}" = host ]; then

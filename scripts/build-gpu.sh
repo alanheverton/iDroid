@@ -54,14 +54,19 @@ build_lib() {
             AR="$NDK_BIN/llvm-ar" \
             NM="$NDK_BIN/llvm-nm" \
             RANLIB="$NDK_BIN/llvm-ranlib" &&
+        CARGO_PROFILE_RELEASE_LTO=thin \
+        CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+v9a,+lse,+fp16,+dotprod,+i8mm,+bf16" \
         cargo rustc --release --target $T -p reims-vgpu-c --lib --crate-type cdylib \
             --no-default-features --features vulkan -- -C link-arg=-Wl,-soname,libreims_vgpu.so &&
+        CARGO_PROFILE_RELEASE_LTO=thin \
+        CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+v9a,+lse,+fp16,+dotprod,+i8mm,+bf16" \
         cargo build --release --target $T -p reims-vgpu-c -p reims-vgpu-vulkan \
             --no-default-features --features reims-vgpu-c/vulkan --bin reims-vgpu-compile)
+    local CARGO_OUT="${CARGO_TARGET_DIR:-$RVG/target}"
     rm -rf "$DIST/include/kext"
     mkdir -p "$DIST/lib" "$DIST/bin" "$DIST/include/kext"
-    cp "$RVG/target/$T/release/libreims_vgpu_c.so" "$DIST/lib/libreims_vgpu.so"
-    cp "$RVG/target/$T/release/reims-vgpu-compile" "$DIST/bin/"
+    cp "$CARGO_OUT/$T/release/libreims_vgpu_c.so" "$DIST/lib/libreims_vgpu.so"
+    cp "$CARGO_OUT/$T/release/reims-vgpu-compile" "$DIST/bin/"
     cp "$RVG/crates/reims-vgpu-c/include/reims_vgpu.h" "$DIST/include/"
     cp "$RVG/crates/reims-vgpu-graphics/include"/*.h "$DIST/include/"
     cp "$RVG/guest/kext/src"/*.hpp "$DIST/include/kext/"
@@ -286,7 +291,9 @@ build_host() {
     cp "$DIST/lib/libreims_vgpu.so" "$H/lib/"
     cp "$DIST/bin/reims-vgpu-compile" "$H/bin/"
     cp "$DIST/LICENSES.txt" "$H/LICENSES.txt"
-    "$CXX_aarch64_linux_android" -std=c++17 -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter \
+    "$CXX_aarch64_linux_android" -std=c++17 -O3 -flto=thin \
+        -march=armv9-a+crypto+crc+lse+fp16+dotprod+i8mm+bf16 -mtune=cortex-a720 \
+        -Wall -Wextra -Werror -Wno-unused-parameter \
         -I "$wire_inc" -I "$DIST/include" -I "$kext_inc" \
         -I "$REPO/kernel" "$REPO/gpu/host/gpu-host.cpp" -o "$H/bin/gpu-host" \
         -L "$DIST/lib" -lreims_vgpu -lmediandk -lnativewindow -landroid -static-libstdc++ \
